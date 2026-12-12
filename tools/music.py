@@ -1,8 +1,11 @@
 # Original synthesized news-style background track (no samples, copyright-free)
 import numpy as np, wave, sys
-sr=44100; bpm=112; beat=60/bpm
+sr=44100
 dur=float(sys.argv[2]) if len(sys.argv)>2 else 16
 variant=int(sys.argv[3]) if len(sys.argv)>3 else 0
+bpm=[96,104,112,118,124,100,108][variant%7]; beat=60/bpm
+shift=[0,2,-3,5,-2,3,-5][(variant//7)%7]
+bright=[0.3,0.6,0.15,0.45][(variant//3)%4]
 n=int(sr*dur); t=np.arange(n)/sr; out=np.zeros(n)
 def env(length,a=0.005,r=0.2):
     x=np.arange(length)/sr; e=np.minimum(1,x/a)*np.exp(-x/r); return e
@@ -11,14 +14,17 @@ def add(sig,start):
     if s<n: out[s:e]+=sig[:e-s]
 progs=[[(57,60,64),(53,57,60),(48,52,55),(55,59,62)],   # Am F C G
        [(50,53,57),(58,62,65),(53,57,60),(48,52,55)],   # Dm Bb F C
-       [(52,55,59),(48,52,55),(55,59,62),(50,54,57)]]   # Em C G D
-prog=progs[variant%3]
+       [(52,55,59),(48,52,55),(55,59,62),(50,54,57)],   # Em C G D
+       [(48,52,55),(55,59,62),(57,60,64),(53,57,60)],   # C G Am F
+       [(57,60,64),(55,59,62),(53,57,60),(52,56,59)],   # Am G F E
+       [(50,53,57),(53,57,60),(55,58,62),(57,61,64)]]   # Dm F Gm A
+prog=[tuple(m+shift for m in c) for c in progs[variant%6]]
 f=lambda m:440*2**((m-69)/12)
 bar=4*beat
 for b in range(int(dur/bar)+1):
     ch=prog[b%4]; st=b*bar
     L=int(bar*sr); x=np.arange(L)/sr
-    pad=sum(np.sin(2*np.pi*f(m)*x)+0.3*np.sin(2*np.pi*2*f(m)*x) for m in ch)
+    pad=sum(np.sin(2*np.pi*f(m)*x)+bright*np.sin(2*np.pi*2*f(m)*x) for m in ch)
     pad*=np.minimum(1,x/0.3)*np.minimum(1,(bar-x)/0.3)*0.05
     add(pad,st)
     for k in range(8):  # eighth-note bass pulse
