@@ -168,8 +168,8 @@ def render(story,out):
                 lt=(t-body_start)-j*per; a=ease(lt/0.4)*(1 if j==nb-1 or lt<per-0.3 else ease((per-lt)/0.3))
                 yy=y+80
                 d.text((W//2,yy-10),f"{j+1}/{nb}",font=F(B,44),fill=mix((255,255,255),(0,0,0),0.0),anchor="ma"); yy+=80
-                for line in body[j]:
-                    shadow_text(d,(W//2,yy+int((1-a)*40)),line,F(R,60),mix(hexc(P["bg2"]),(255,255,255),a),anchor="ma"); yy+=86
+                for line in wrap(story["body"][j],F(R,58),W-120):
+                    shadow_text(d,(W//2,yy+int((1-a)*40)),line,F(R,58),mix(hexc(P["bg2"]),(255,255,255),a),anchor="ma"); yy+=86
         else:
             for j,lines in enumerate(body):
                 s=body_start+j*per; a=ease((t-s)/0.5)
