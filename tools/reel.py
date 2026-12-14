@@ -49,43 +49,52 @@ def render(story,out):
     st=story.get("style",0)
     style=st if isinstance(st,str) else STYLES[int(st)%len(STYLES)]
     P=PALETTES[style]
-    photo=None
-    if story.get("image") and os.path.exists(story["image"]):
-        photo=Image.open(story["image"])
+    # photos: optional list story["images"]=[{"path":..,"credit":..}], else single image/image_credit
+    plist=[]
+    for it in story.get("images") or []:
+        if it.get("path") and os.path.exists(it["path"]): plist.append((Image.open(it["path"]),it.get("credit","")))
+    if not plist and story.get("image") and os.path.exists(story["image"]):
+        plist=[(Image.open(story["image"]),story.get("image_credit",""))]
+    photo=plist[0][0] if plist else None
     total=story.get("seconds",15); N=total*FPS
     rnd=random.Random(hashlib.md5(story["headline"].encode()).hexdigest())
 
-    # ---------- static background per style ----------
-    if style=="split":
-        base=Image.new("RGB",(W,H),hexc(P["bg1"]))
-        top_h=860
-        if photo: base.paste(cover(photo,W,top_h),(0,0))
+    def build_base(photo):
+        # ---------- static background per style ----------
+        if style=="split":
+            base=Image.new("RGB",(W,H),hexc(P["bg1"]))
+            top_h=860
+            if photo: base.paste(cover(photo,W,top_h),(0,0))
+            else:
+                g=gradient("#0f4c5c","#00a86b").resize((W,top_h)); base.paste(g,(0,0))
+                d=ImageDraw.Draw(base)
+                for k in range(14):
+                    r=rnd.randint(60,260); x=rnd.randint(-100,W); y=rnd.randint(-100,top_h)
+                    d.ellipse([x-r,y-r,x+r,y+r],outline=(255,255,255),width=3)
+            d=ImageDraw.Draw(base); d.rectangle([0,top_h,W,top_h+14],fill=P["bar"])
+        elif style=="card":
+            if photo: base=cover(photo,W,H).filter(ImageFilter.GaussianBlur(28)); base=Image.blend(base,Image.new("RGB",(W,H),(0,0,0)),0.35)
+            else: base=gradient(P["bg1"],P["bg2"])
+        elif style=="bold":
+            base=gradient(P["bg1"],P["bg2"])
+            if photo:
+                ph=cover(photo,W,H).filter(ImageFilter.GaussianBlur(6)); base=Image.blend(ph,base,0.55)
         else:
-            g=gradient("#0f4c5c","#00a86b").resize((W,top_h)); base.paste(g,(0,0))
-            d=ImageDraw.Draw(base)
-            for k in range(14):
-                r=rnd.randint(60,260); x=rnd.randint(-100,W); y=rnd.randint(-100,top_h)
-                d.ellipse([x-r,y-r,x+r,y+r],outline=(255,255,255),width=3)
-        d=ImageDraw.Draw(base); d.rectangle([0,top_h,W,top_h+14],fill=P["bar"])
-    elif style=="card":
-        if photo: base=cover(photo,W,H).filter(ImageFilter.GaussianBlur(28)); base=Image.blend(base,Image.new("RGB",(W,H),(0,0,0)),0.35)
-        else: base=gradient(P["bg1"],P["bg2"])
-    elif style=="bold":
-        base=gradient(P["bg1"],P["bg2"])
-        if photo:
-            ph=cover(photo,W,H).filter(ImageFilter.GaussianBlur(6)); base=Image.blend(ph,base,0.55)
-    else:
-        base=gradient(P["bg1"],P["bg2"])
-        if photo and style in ("classic","ticker"):
-            ph=cover(photo,W,H); base=Image.blend(ph,base,0.72)
-        if style=="light":
-            d=ImageDraw.Draw(base)
-            for y in range(0,H,60): d.line([(0,y),(W,y)],fill=(230,222,205))
-    base_d=ImageDraw.Draw(base)
-    if photo and style=="card":
-        pc=cover(photo,W-160,560); m=Image.new("L",pc.size,0); ImageDraw.Draw(m).rounded_rectangle([0,0,*pc.size],radius=36,fill=255)
-        base.paste(pc,(80,300),m)
+            base=gradient(P["bg1"],P["bg2"])
+            if photo and style in ("classic","ticker"):
+                ph=cover(photo,W,H); base=Image.blend(ph,base,0.5)
+            if style=="light":
+                d=ImageDraw.Draw(base)
+                for y in range(0,H,60): d.line([(0,y),(W,y)],fill=(230,222,205))
+        base_d=ImageDraw.Draw(base)
+        if photo and style=="card":
+            pc=cover(photo,W-160,560); m=Image.new("L",pc.size,0); ImageDraw.Draw(m).rounded_rectangle([0,0,*pc.size],radius=36,fill=255)
+            base.paste(pc,(80,300),m)
 
+        return base
+    bases=[build_base(ph) for ph,_ in plist] or [build_base(None)]
+    credits=[c for _,c in plist]
+    base=bases[0]
     hf=F(B,{"bold":104,"split":84,"card":74}.get(style,92))
     bf=F(R,{"card":48,"split":50}.get(style,54))
     tagf=F(B,40)
@@ -102,10 +111,15 @@ def render(story,out):
     for i in range(N):
         t=i/FPS
         # slow Ken Burns zoom when a full-bleed photo is used
-        if photo and style in ("classic","ticker","bold"):
-            z=1+0.06*t/total; zw,zh=int(W*z),int(H*z)
-            img=base.resize((zw,zh)).crop(((zw-W)//2,(zh-H)//2,(zw-W)//2+W,(zh-H)//2+H))
-        else: img=base.copy()
+        nseg=len(bases); seg=total/nseg; k=min(int(t/seg),nseg-1); lt=t-k*seg
+        def kb(b,lt):
+            if photo:
+                z=1+0.07*lt/seg; zw,zh=int(W*z),int(H*z)
+                return b.resize((zw,zh)).crop(((zw-W)//2,(zh-H)//2,(zw-W)//2+W,(zh-H)//2+H))
+            return b.copy()
+        img=kb(bases[k],lt)
+        if k>0 and lt<0.5: img=Image.blend(kb(bases[k-1],seg+lt),img,lt/0.5)
+        cur_credit=credits[k] if credits else ""
         d=ImageDraw.Draw(img)
 
         # ---------- header ----------
@@ -201,8 +215,8 @@ def render(story,out):
         fb=(0,0,0) if P["dark"] or style=="card" else hexc(P["bar"])
         d.rectangle([0,H-150,W,H],fill=fb)
         d.text((60,H-95),"स्रोत: "+story["source"],font=F(R,36),fill=(200,200,200),anchor="lm")
-        if photo and story.get("image_credit"):
-            d.text((60,H-45),"फ़ोटो: "+story["image_credit"],font=F(R,28),fill=(170,170,170),anchor="lm")
+        if photo and cur_credit:
+            d.text((60,H-45),"फ़ोटो: "+cur_credit,font=F(R,28),fill=(170,170,170),anchor="lm")
         d.text((W-60,H-95),"#AajKiNews",font=F(B,42),fill=P["accent"] if P["dark"] or style=="card" else "#ffffff",anchor="rm")
         d.rectangle([0,H-150,int(W*t/total),H-142],fill=P["bar"] if style!="bold" else "#ff7a00")
         p.stdin.write(img.tobytes())
@@ -212,6 +226,8 @@ def make_cover(story,out):
     """Eye-catching 1080x1920 cover (thumbnail). Accurate to the story: headline + tag, no fake claims."""
     st=story.get("style",0); style=st if isinstance(st,str) else STYLES[int(st)%len(STYLES)]
     P=PALETTES[style]
+    if not story.get("image") and story.get("images"):
+        story=dict(story,image=story["images"][0]["path"],image_credit=story["images"][0].get("credit",""))
     if story.get("image") and os.path.exists(story["image"]):
         img=cover(Image.open(story["image"]),W,H)
         img=Image.blend(img,Image.new("RGB",(W,H),(0,0,0)),0.25)
