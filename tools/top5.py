@@ -1,18 +1,35 @@
-# Aaj Ki News: "Top 5 news" countdown reel in Punjabi (Gurmukhi), rendered for every social format.
+# Aaj Ki News: "Top 5 news" countdown reel (Punjabi "pa" or Hindi "hi"), rendered for every social format.
 # Usage: python3 -I tools/top5.py story.json [formats]
 #   formats: comma list of 9x16,4x5,1x1,16x9 (default: all)
-# story.json keys: out_dir, slug, date, title, stories[{n, tag, short, headline, facts[], source}]
+# story.json keys: lang ("pa"|"hi", default pa), out_dir, slug, date, title, labels{optional overrides},
+#                  stories[{n, tag, short, headline, facts[], source}]
 # Writes <out_dir>/<slug>-<fmt>.mp4 and <slug>-<fmt>-cover.jpg. Music is the original synth track from music.py.
 import json, sys, os, math, subprocess
 from PIL import Image, ImageDraw, ImageFont
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 A = os.path.join(HERE, "assets")
-GB = os.path.join(A, "NotoSansGurmukhi-Black.ttf")
-GBo = os.path.join(A, "NotoSansGurmukhi-Bold.ttf")
-GR = os.path.join(A, "NotoSansGurmukhi-Regular.ttf")
 LB = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 LR = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+SCRIPT = {"pa": "Gurmukhi", "hi": "Devanagari"}
+# On-screen labels per language. Any key can be overridden with "labels" in the story JSON.
+# {n} = story number, {total} = number of stories.
+LABELS = {
+ "pa": dict(header="ਪੰਜਾਬ ਦੀਆਂ ਵੱਡੀਆਂ ਖ਼ਬਰਾਂ", source="ਸਰੋਤ: ", news_no="ਖ਼ਬਰ ਨੰਬਰ", news_no_n="ਖ਼ਬਰ ਨੰਬਰ {n}",
+            news_frac="ਖ਼ਬਰ {n}/{total}", of_top="ਅੱਜ ਦੀਆਂ ਟਾਪ {total} 'ਚੋਂ", intro_pill="ਪੂਰੀ ਖ਼ਬਰ, ਸਿਰਫ਼ 60 ਸਕਿੰਟਾਂ ਵਿੱਚ",
+            outro1="ਹਰ ਵੱਡੀ ਖ਼ਬਰ ਸਭ ਤੋਂ ਪਹਿਲਾਂ ਪਾਉਣ ਲਈ", outro2="'Aaj Ki News' ਨੂੰ ਹੁਣੇ ਫ਼ਾਲੋ ਕਰੋ",
+            buttons="ਲਾਈਕ  •  ਸ਼ੇਅਰ  •  ਫ਼ਾਲੋ", watch="▶ ਪੂਰੀ ਖ਼ਬਰ ਦੇਖੋ"),
+ "hi": dict(header="देश की बड़ी ख़बरें", source="स्रोत: ", news_no="ख़बर नंबर", news_no_n="ख़बर नंबर {n}",
+            news_frac="ख़बर {n}/{total}", of_top="आज की टॉप {total} में से", intro_pill="पूरी ख़बर, सिर्फ़ 60 सेकंड में",
+            outro1="हर बड़ी ख़बर सबसे पहले पाने के लिए", outro2="'Aaj Ki News' को अभी फ़ॉलो करें",
+            buttons="लाइक  •  शेयर  •  फ़ॉलो", watch="▶ पूरी ख़बर देखें"),
+}
+GB = GBo = GR = None
+def set_lang(lang):
+    global GB, GBo, GR, LATIN_FOR
+    sc = SCRIPT[lang]
+    GB, GBo, GR = (os.path.join(A, f"NotoSans{sc}-{w}.ttf") for w in ("Black", "Bold", "Regular"))
+    LATIN_FOR = {GB: LB, GBo: LB, GR: LR}
 FPS = 30
 FORMATS = {"9x16": (1080, 1920), "4x5": (1080, 1350), "1x1": (1080, 1080), "16x9": (1920, 1080)}
 RED = (200, 16, 30); DRED = (120, 6, 18); YEL = (255, 204, 0); WHITE = (255, 255, 255); INK = (20, 20, 24)
@@ -22,10 +39,9 @@ def font(path, size):
     k = (path, int(size))
     if k not in _fc: _fc[k] = ImageFont.truetype(path, max(8, int(size)), layout_engine=ImageFont.Layout.RAQM)
     return _fc[k]
-LATIN_FOR = {GB: LB, GBo: LB, GR: LR}
 
-def is_g(ch):
-    o = ord(ch); return 0x0A00 <= o <= 0x0A7F or o in (0x964, 0x965)
+def is_g(ch):   # Indic character -> native font; everything else (Latin, digits, ₹, °) -> DejaVu
+    o = ord(ch); return 0x0900 <= o <= 0x0A7F
 def runs(text):
     out = []
     for ch in text:
@@ -74,6 +90,8 @@ def paste_logo(img, cx, cy, diam, ring=True):
 class Reel:
     def __init__(self, data, fmt):
         self.data = data; self.fmt = fmt
+        set_lang(data.get("lang", "pa"))
+        self.L = dict(LABELS[data.get("lang", "pa")], **data.get("labels", {}))
         self.W, self.H = FORMATS[fmt]; W, H = self.W, self.H
         self.land = W > H
         self.s = (H if self.land else W) / 1080
@@ -87,6 +105,9 @@ class Reel:
         self.total = self.intro + self.per * len(self.stories) + self.outro
         self.base = self.make_base(); self.ticker = self.make_ticker()
         self.layouts = [self.layout(st) for st in self.stories]
+
+    def lab(self, k, st):
+        return self.L[k].format(n=st["n"], total=len(self.stories))
 
     # ---------- static layers ----------
     def make_base(self):
@@ -156,7 +177,7 @@ class Reel:
         tx = int(lx + ld / 2 + 30 * s)
         if show_logo: paste_logo(img, lx, ly, ld)
         else: tx = int(50 * s)
-        text(d, tx, int(self.hb * 0.50), "ਪੰਜਾਬ ਦੀਆਂ ਵੱਡੀਆਂ ਖ਼ਬਰਾਂ", GB, 46 * s, WHITE, shadow=(2, 2, (60, 0, 0)))
+        text(d, tx, int(self.hb * 0.50), self.L["header"], GB, 46 * s, WHITE, shadow=(2, 2, (60, 0, 0)))
         text(d, tx, int(self.hb * 0.86), self.data["date"], GBo, 32 * s, YEL)
         # pulsing LIVE pill
         pw, ph = 150 * s, 54 * s; px1 = W - 40 * s; px0 = px1 - pw; py0 = self.hb / 2 - ph / 2
@@ -170,7 +191,7 @@ class Reel:
         off = int((t * 160 * s) % self.tw)
         img.paste(self.ticker.crop((off, 0, off + W, self.th)), (0, H - self.fh - self.th))
         d.rectangle([0, H - self.fh - self.th - int(6 * s), W, H - self.fh - self.th], fill=RED)
-        if source: text(d, 40 * s, H - self.fh / 2 + 12 * s, "ਸਰੋਤ: " + source, GR, 30 * s, (200, 200, 200))
+        if source: text(d, 40 * s, H - self.fh / 2 + 12 * s, self.L["source"] + source, GR, 30 * s, (200, 200, 200))
         d.text((W - 40 * s, H - self.fh / 2), "#AajKiNews", font=font(LB, 34 * s), fill=YEL, anchor="rm")
         d.rectangle([0, H - self.fh, int(W * t / self.total), H - self.fh + int(6 * s)], fill=YEL)
 
@@ -196,7 +217,7 @@ class Reel:
         if self.land:
             pcx = int(320 * s); pcy = int((self.top + self.bot) / 2) - int(60 * s)
             self.badge(d, pcx, pcy, 150 * s, st["n"], a0)
-            text(d, pcx, pcy + 230 * s, "ਖ਼ਬਰ ਨੰਬਰ", GBo, 36 * s, (220, 220, 230), align="c")
+            text(d, pcx, pcy + 230 * s, self.lab("news_no", st), GBo, 36 * s, (220, 220, 230), align="c")
             self.dots(d, pcx, self.bot - 30 * s, k)
             y = L["top"] + max(0, (L["avail"] - L["h"]) / 2)
         elif self.compact:
@@ -205,13 +226,13 @@ class Reel:
             tf = 40 * s; tw = tlen(st["tag"], GB, tf) + 56 * s; tx = bx + 100 * s
             d.rounded_rectangle([tx, by - 36 * s, tx + tw, by + 36 * s], radius=12 * s, fill=RED)
             text(d, tx + 28 * s, by + 15 * s, st["tag"], GB, tf, WHITE)
-            text(d, tx + tw + 24 * s, by + 15 * s, f"ਖ਼ਬਰ {st['n']}/5", GBo, 38 * s, YEL)
+            text(d, tx + tw + 24 * s, by + 15 * s, self.lab("news_frac", st), GBo, 38 * s, YEL)
             y = L["top"] + max(0, (L["avail"] - L["h"]) / 2) - 100 * s
         else:
             bx = int(60 * s + 85 * s); by = self.top + int(85 * s)
             self.badge(d, bx, by, 85 * s, st["n"], a0)
-            text(d, bx + 120 * s, by - 8 * s, "ਖ਼ਬਰ ਨੰਬਰ " + str(st["n"]), GB, 50 * s, YEL)
-            text(d, bx + 120 * s, by + 46 * s, "ਅੱਜ ਦੀਆਂ ਟਾਪ 5 'ਚੋਂ", GR, 34 * s, (220, 220, 230))
+            text(d, bx + 120 * s, by - 8 * s, self.lab("news_no_n", st), GB, 50 * s, YEL)
+            text(d, bx + 120 * s, by + 46 * s, self.lab("of_top", st), GR, 34 * s, (220, 220, 230))
             self.dots(d, self.W / 2, self.bot - 30 * s, k)
             y = L["top"] + max(0, (L["avail"] - L["h"]) / 2) * 0.8
         x0 = L["x0"]
@@ -268,7 +289,7 @@ class Reel:
         y += 30 * s
         aa = ease((t - 1.4) / 0.5)
         if aa > 0:
-            msg = "ਪੂਰੀ ਖ਼ਬਰ, ਸਿਰਫ਼ 60 ਸਕਿੰਟਾਂ ਵਿੱਚ"
+            msg = self.L["intro_pill"]
             f = 46 * s; w = tlen(msg, GBo, f) + 60 * s
             bx = xt - w / 2 if align == "c" else xt
             d.rounded_rectangle([bx, y, bx + w * aa, y + 80 * s], radius=40 * s, fill=RED)
@@ -283,7 +304,7 @@ class Reel:
             lcy = self.top + (300 if big else 170) * s
             paste_logo(img, W / 2, lcy, (440 if big else 280) * s * (0.6 + 0.4 * a)); xt = W / 2; align = "c"
             y = lcy + (290 if big else 180) * s
-        rows = [("ਹਰ ਵੱਡੀ ਖ਼ਬਰ ਸਭ ਤੋਂ ਪਹਿਲਾਂ ਪਾਉਣ ਲਈ", GBo, 50, WHITE), ("'Aaj Ki News' ਨੂੰ ਹੁਣੇ ਫ਼ਾਲੋ ਕਰੋ", GB, 62 if self.land else 74, YEL)]
+        rows = [(self.L["outro1"], GBo, 50, WHITE), (self.L["outro2"], GB, 62 if self.land else 74, YEL)]
         for j, (msg, p, sz, col) in enumerate(rows):
             aa = ease((lt - 0.3 - 0.25 * j) / 0.5)
             sz = sz * s
@@ -295,7 +316,7 @@ class Reel:
         y += 30 * s
         aa = ease((lt - 1.0) / 0.5)
         if aa > 0:
-            msg = "ਲਾਈਕ  •  ਸ਼ੇਅਰ  •  ਫ਼ਾਲੋ"; f = 46 * s; w = tlen(msg, GB, f) + 80 * s
+            msg = self.L["buttons"]; f = 46 * s; w = tlen(msg, GB, f) + 80 * s
             bx = xt - w / 2 if align == "c" else xt
             d.rounded_rectangle([bx, y, bx + w, y + 90 * s], radius=45 * s, fill=mix((40, 40, 60), RED, aa))
             text(d, bx + 40 * s, y + 62 * s, msg, GB, f, WHITE)
@@ -355,7 +376,7 @@ class Reel:
         if self.fmt == "9x16":
             y += 30 * s; w = W - 120 * s
             d.rounded_rectangle([xt, y, xt + w, y + 110 * s], radius=55 * s, fill=RED)
-            text(d, W / 2, y + 76 * s, "▶ ਪੂਰੀ ਖ਼ਬਰ ਦੇਖੋ", GB, 54 * s, WHITE, align="c")
+            text(d, W / 2, y + 76 * s, self.L["watch"], GB, 54 * s, WHITE, align="c")
             y += 110 * s; room = self.bot + 20 * s - y
             dia = min(room * 0.8, 520 * s); paste_logo(img, W / 2, y + room / 2, dia)
         elif self.fmt == "4x5":
