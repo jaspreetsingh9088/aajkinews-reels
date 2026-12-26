@@ -38,6 +38,8 @@ def find(query,out):
         if not data: continue
         import io
         from PIL import Image
+import utils.transport
+import utils.session
         im=Image.open(io.BytesIO(data)).convert("RGB"); im.thumbnail((1600,1600)); im.save(out,"JPEG",quality=90)
         return {"image":out,"image_credit":f"{artist} / Wikimedia Commons ({lic})","page":ii.get("descriptionurl"),"title":p["title"]}
     return None
